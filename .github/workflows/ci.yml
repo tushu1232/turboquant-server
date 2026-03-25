@@ -16,8 +16,21 @@ name: CI
 on:
   push:
     branches: ["main", "develop", "release/**"]
+    paths-ignore:
+      - "**.md"
+      - "**.docx"
+      - "**.pdf"
+      - "**.png"
+      - "docs/**"
+      - ".github/dependabot.yml"
   pull_request:
     branches: ["main", "develop"]
+    paths-ignore:
+      - "**.md"
+      - "**.docx"
+      - "**.pdf"
+      - "**.png"
+      - "docs/**"
 
 concurrency:
   group: ci-${{ github.ref }}
