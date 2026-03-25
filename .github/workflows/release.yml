@@ -67,7 +67,7 @@ jobs:
                  --junitxml=reports/release-unit-tests.xml
 
       - name: Upload test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: release-unit-tests
@@ -142,7 +142,7 @@ jobs:
           echo "Tarball: $(du -sh ${NAME}.tar.gz)"
 
       - name: Upload tarball artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-tarball
           path: ${{ steps.tarball.outputs.name }}
