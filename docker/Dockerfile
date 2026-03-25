@@ -1,10 +1,10 @@
 # ============================================================
 # TurboQuant Inference Server — Dockerfile
-# Base: NVIDIA CUDA 12.4 + Python 3.11
+# Base: NVIDIA CUDA 12.4 + cuDNN runtime + Python 3.11
 # Target GPU: A100 80GB / H100 / RTX 3090 (compute 8.0+)
 # ============================================================
 
-FROM nvidia/cuda:12.4.1-cudnn9-runtime-ubuntu22.04
+FROM nvidia/cuda:12.4.1-cudnn-runtime-ubuntu22.04
 
 # System deps
 RUN apt-get update && apt-get install -y --no-install-recommends \
