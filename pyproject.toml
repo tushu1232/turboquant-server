@@ -1,0 +1,10 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "-v --tb=short"
+markers = [
+    "unit: pure math/logic, no model, no GPU",
+    "integration: requires server process (no GPU)",
+    "gpu: requires CUDA GPU and model weights",
+    "slow: takes >30 seconds",
+]

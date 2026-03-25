@@ -1,0 +1,312 @@
+# ============================================================
+# .github/workflows/release.yml
+#
+# Automatic release pipeline.
+# Triggered by: git tag v1.2.0  (semantic version tag)
+#
+# Steps:
+#   1. Run full unit test suite (gate)
+#   2. Verify 58/58 paper coverage (gate)
+#   3. Build release tarball
+#   4. Build + push Docker image with version tag
+#   5. Create GitHub Release with:
+#      - Auto-generated changelog from CHANGELOG.md
+#      - Source tarball
+#      - Docker image reference
+#      - Release notes from tag annotation
+#
+# How to trigger:
+#   git tag -a v1.2.0 -m "TurboQuant v1.2.0 — bit allocation fix"
+#   git push origin v1.2.0
+# ============================================================
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"        # v1.2.0
+      - "v[0-9]+.[0-9]+.[0-9]+-rc.[0-9]+" # v1.2.0-rc.1
+
+env:
+  PYTHON_VERSION: "3.11"
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # ──────────────────────────────────────────────────────────
+  # Gate 1: Full unit test suite must pass
+  # ──────────────────────────────────────────────────────────
+  test-gate:
+    name: Release Gate — Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install scipy numpy transformers accelerate
+          pip install fastapi uvicorn pydantic prometheus-client httpx
+          pip install pytest pytest-asyncio
+
+      - name: Run unit tests
+        run: |
+          pytest tests/test_codebooks.py \
+                 tests/test_quantisers.py \
+                 tests/test_kv_cache.py \
+                 tests/test_engine_utils.py \
+                 -m "not gpu and not integration and not slow" \
+                 --tb=short -q \
+                 --junitxml=reports/release-unit-tests.xml
+
+      - name: Upload test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-unit-tests
+          path: reports/release-unit-tests.xml
+
+  # ──────────────────────────────────────────────────────────
+  # Gate 2: Paper coverage must be 58/58
+  # ──────────────────────────────────────────────────────────
+  paper-gate:
+    name: Release Gate — Paper Coverage
+    runs-on: ubuntu-latest
+    needs: test-gate
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install scipy numpy transformers
+
+      - name: Verify 58/58 paper features
+        run: python scripts/verify_paper_coverage.py
+
+  # ──────────────────────────────────────────────────────────
+  # Build release tarball
+  # ──────────────────────────────────────────────────────────
+  build-tarball:
+    name: Build Release Tarball
+    runs-on: ubuntu-latest
+    needs: [test-gate, paper-gate]
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tarball: ${{ steps.tarball.outputs.name }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # need full history for changelog extraction
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"   # strip leading 'v'
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${GITHUB_REF_NAME}"   >> "$GITHUB_OUTPUT"
+          echo "Release version: ${VERSION}"
+
+      - name: Build source tarball
+        id: tarball
+        run: |
+          VERSION="${{ steps.version.outputs.version }}"
+          NAME="turboquant-server-v${VERSION}"
+          # Create clean archive (exclude __pycache__, .git, scratch files)
+          tar -czf "${NAME}.tar.gz" \
+            --exclude='.git' \
+            --exclude='__pycache__' \
+            --exclude='*.pyc' \
+            --exclude='.pytest_cache' \
+            --exclude='reports' \
+            --transform "s|^\.|${NAME}|" \
+            .
+          echo "name=${NAME}.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "Tarball: $(du -sh ${NAME}.tar.gz)"
+
+      - name: Upload tarball artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-tarball
+          path: ${{ steps.tarball.outputs.name }}
+          retention-days: 5
+
+  # ──────────────────────────────────────────────────────────
+  # Build and push Docker image with version tag
+  # ──────────────────────────────────────────────────────────
+  docker-release:
+    name: Docker Release Image
+    runs-on: ubuntu-latest
+    needs: [test-gate, paper-gate]
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract version
+        id: version
+        run: |
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "is_rc=${{ contains(github.ref_name, '-rc.') }}" >> "$GITHUB_OUTPUT"
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            # Only tag 'latest' for full releases (not RCs)
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-rc.') }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          platforms: linux/amd64
+          build-args: |
+            VERSION=${{ steps.version.outputs.version }}
+
+  # ──────────────────────────────────────────────────────────
+  # Create GitHub Release
+  # ──────────────────────────────────────────────────────────
+  github-release:
+    name: GitHub Release
+    runs-on: ubuntu-latest
+    needs: [build-tarball, docker-release]
+    permissions:
+      contents: write
+      packages: read
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: release-tarball
+
+      - name: Extract changelog for this version
+        id: changelog
+        run: |
+          VERSION="${{ needs.build-tarball.outputs.version }}"
+          TAG="v${VERSION}"
+
+          # Extract the section for this version from CHANGELOG.md
+          # Sections start with "## [VERSION]"
+          python3 - <<'PYEOF'
+          import re, sys
+
+          version = "${{ needs.build-tarball.outputs.version }}"
+          tag     = f"v{version}"
+
+          with open("CHANGELOG.md") as f:
+              content = f.read()
+
+          # Find the section for this version
+          pattern = rf'## \[{re.escape(version)}\].*?(?=\n## |\Z)'
+          match = re.search(pattern, content, re.DOTALL)
+
+          if match:
+              section = match.group(0).strip()
+              # Remove the header line (we'll use it as title)
+              lines   = section.split('\n')
+              body    = '\n'.join(lines[1:]).strip()
+          else:
+              body = f"Release {tag}\n\nSee CHANGELOG.md for full details."
+
+          with open("release_notes.md", "w") as f:
+              f.write(body)
+          print(f"Extracted {len(body)} chars of release notes")
+          PYEOF
+
+      - name: Append Docker pull instructions to release notes
+        run: |
+          VERSION="${{ needs.build-tarball.outputs.version }}"
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+          cat >> release_notes.md <<EOF
+
+          ---
+
+          ## Docker
+
+          \`\`\`bash
+          # Pull this release
+          docker pull ${IMAGE}:${VERSION}
+
+          # Run with GPU
+          docker run --gpus all -p 8000:8000 \\
+            -e MODEL_NAME=meta-llama/Llama-3.1-70B-Instruct \\
+            -v /data:/data \\
+            ${IMAGE}:${VERSION}
+          \`\`\`
+
+          ## Quick start
+
+          \`\`\`bash
+          # Unit tests (no GPU)
+          tar -xzf turboquant-server-v${VERSION}.tar.gz
+          cd turboquant-server-v${VERSION}
+          pip install pytest pytest-asyncio scipy numpy torch transformers fastapi uvicorn pydantic prometheus-client httpx
+          make test-unit
+          \`\`\`
+          EOF
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: "TurboQuant Server ${{ github.ref_name }}"
+          body_path: release_notes.md
+          files: ${{ needs.build-tarball.outputs.tarball }}
+          prerelease: ${{ contains(github.ref_name, '-rc.') }}
+          generate_release_notes: false   # we write our own from CHANGELOG.md
+          make_latest: ${{ !contains(github.ref_name, '-rc.') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Summary
+        run: |
+          VERSION="${{ needs.build-tarball.outputs.version }}"
+          IMAGE="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
+          echo "## 🚀 Released TurboQuant Server v${VERSION}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**GitHub Release:** https://github.com/${{ github.repository }}/releases/tag/v${VERSION}" >> $GITHUB_STEP_SUMMARY
+          echo "**Docker image:** \`${IMAGE}:${VERSION}\`" >> $GITHUB_STEP_SUMMARY
+          echo "**Tarball:** ${{ needs.build-tarball.outputs.tarball }}" >> $GITHUB_STEP_SUMMARY

@@ -1,0 +1,102 @@
+# ============================================================
+# .github/workflows/gpu-tests.yml
+#
+# GPU end-to-end tests on the Eviox self-hosted RTX 3090 runner.
+#
+# Triggered:
+#   - Manually (workflow_dispatch)
+#   - On push to main (after CI passes)
+#   - On release tags
+#
+# Requirements on the self-hosted runner:
+#   - Label: self-hosted, gpu, rtx3090
+#   - CUDA 12.x installed
+#   - HuggingFace token in runner env or GitHub secret HF_TOKEN
+#   - /data volume mounted (codebook cache + model cache)
+# ============================================================
+
+name: GPU Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "Model to test against"
+        required: false
+        default: "meta-llama/Llama-3.1-8B-Instruct"
+        type: choice
+        options:
+          - "meta-llama/Llama-3.1-8B-Instruct"
+          - "meta-llama/Llama-3.1-70B-Instruct"
+
+  push:
+    branches: ["main"]
+
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+env:
+  PYTHON_VERSION: "3.11"
+  TEST_MODEL: ${{ inputs.model || 'meta-llama/Llama-3.1-8B-Instruct' }}
+
+jobs:
+  gpu-e2e:
+    name: GPU End-to-End (${{ inputs.model || 'Llama-3.1-8B' }})
+    runs-on: [self-hosted, gpu, rtx3090]
+    timeout-minutes: 60
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Verify GPU available
+        run: |
+          nvidia-smi
+          python -c "import torch; assert torch.cuda.is_available(), 'CUDA not available'; print(f'GPU: {torch.cuda.get_device_name(0)}')"
+
+      - name: Install dependencies
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cu124
+          pip install -r requirements.txt
+          pip install pytest pytest-asyncio
+
+      - name: Precompute codebooks (if not cached)
+        run: |
+          python -c "
+          import os
+          from turboquant_corrected import precompute_and_save_codebooks
+          path = '/data/turbo_codebooks.pt'
+          if not os.path.exists(path):
+              print('Precomputing codebooks...')
+              precompute_and_save_codebooks(d=128, bit_widths=(1,2,3,4), path=path)
+              print('Done.')
+          else:
+              print('Codebooks already cached.')
+          "
+
+      - name: Run GPU end-to-end tests
+        env:
+          TEST_MODEL: ${{ env.TEST_MODEL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HUGGING_FACE_HUB_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_HOME: /data/hf_cache
+        run: |
+          pytest tests/test_gpu_e2e.py \
+            -m gpu \
+            --tb=short -v \
+            --junitxml=reports/gpu-tests.xml
+
+      - name: Upload GPU test results
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpu-test-results
+          path: reports/gpu-tests.xml
+
+      - name: GPU memory summary
+        if: always()
+        run: nvidia-smi --query-gpu=name,memory.used,memory.total --format=csv

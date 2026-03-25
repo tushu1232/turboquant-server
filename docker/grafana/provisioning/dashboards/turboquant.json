@@ -1,0 +1,71 @@
+{
+  "title": "TurboQuant Inference Server",
+  "uid":   "turboquant-main",
+  "time":  { "from": "now-1h", "to": "now" },
+  "refresh": "10s",
+  "panels": [
+    {
+      "id": 1, "type": "stat", "title": "Requests/min",
+      "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "rate(turboquant_requests_total[1m]) * 60", "legendFormat": "req/min" }],
+      "fieldConfig": { "defaults": { "unit": "reqpm", "color": { "mode": "thresholds" },
+        "thresholds": { "steps": [{"color":"green","value":0},{"color":"yellow","value":10},{"color":"red","value":50}] }}}
+    },
+    {
+      "id": 2, "type": "stat", "title": "Active Requests",
+      "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "turboquant_active_requests", "legendFormat": "active" }],
+      "fieldConfig": { "defaults": { "unit": "short", "color": { "mode": "thresholds" },
+        "thresholds": { "steps": [{"color":"green","value":0},{"color":"yellow","value":4},{"color":"red","value":8}] }}}
+    },
+    {
+      "id": 3, "type": "stat", "title": "GPU Memory (GB)",
+      "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "turboquant_gpu_memory_used_gb", "legendFormat": "{{device}}" }],
+      "fieldConfig": { "defaults": { "unit": "decgbytes", "color": { "mode": "thresholds" },
+        "thresholds": { "steps": [{"color":"green","value":0},{"color":"yellow","value":60},{"color":"red","value":75}] }}}
+    },
+    {
+      "id": 4, "type": "stat", "title": "KV Compression Ratio",
+      "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 },
+      "targets": [{ "expr": "turboquant_kv_compression_ratio{bits=\"3.5\"}", "legendFormat": "3.5-bit" }],
+      "fieldConfig": { "defaults": { "unit": "short", "decimals": 2,
+        "thresholds": { "steps": [{"color":"blue","value":0}] }}}
+    },
+    {
+      "id": 5, "type": "timeseries", "title": "Throughput (tokens/sec)",
+      "gridPos": { "x": 0, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.5, rate(turboquant_tokens_per_second_bucket[2m]))", "legendFormat": "p50 tps" },
+        { "expr": "histogram_quantile(0.95, rate(turboquant_tokens_per_second_bucket[2m]))", "legendFormat": "p95 tps" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 6, "type": "timeseries", "title": "Request Latency (p50 / p95)",
+      "gridPos": { "x": 12, "y": 4, "w": 12, "h": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.5,  rate(turboquant_request_latency_seconds_bucket[2m]))", "legendFormat": "p50" },
+        { "expr": "histogram_quantile(0.95, rate(turboquant_request_latency_seconds_bucket[2m]))", "legendFormat": "p95" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" } }
+    },
+    {
+      "id": 7, "type": "timeseries", "title": "Tokens Generated (cumulative)",
+      "gridPos": { "x": 0, "y": 12, "w": 12, "h": 6 },
+      "targets": [
+        { "expr": "increase(turboquant_tokens_generated_total[5m])", "legendFormat": "{{bits}}-bit" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    },
+    {
+      "id": 8, "type": "timeseries", "title": "Context Length Distribution",
+      "gridPos": { "x": 12, "y": 12, "w": 12, "h": 6 },
+      "targets": [
+        { "expr": "histogram_quantile(0.5,  rate(turboquant_context_length_tokens_bucket[5m]))", "legendFormat": "p50 ctx" },
+        { "expr": "histogram_quantile(0.95, rate(turboquant_context_length_tokens_bucket[5m]))", "legendFormat": "p95 ctx" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short" } }
+    }
+  ]
+}

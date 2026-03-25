@@ -1,0 +1,132 @@
+version: "3.9"
+
+# ============================================================
+# TurboQuant Inference Stack
+#
+# Services:
+#   turboquant   — inference server (GPU)
+#   prometheus   — metrics scraper
+#   grafana      — dashboard
+#
+# Quick start:
+#   export HF_TOKEN=hf_...
+#   docker compose up -d
+#
+# Endpoints:
+#   http://localhost:8000       — API
+#   http://localhost:8000/docs  — Swagger UI
+#   http://localhost:9090       — Prometheus
+#   http://localhost:3000       — Grafana  (admin/admin)
+# ============================================================
+
+services:
+
+  # ----------------------------------------------------------
+  # Inference server
+  # ----------------------------------------------------------
+  turboquant:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    image: eviox/turboquant-server:latest
+    container_name: turboquant
+    restart: unless-stopped
+
+    # GPU access — expose all GPUs; pin to specific with `device_ids`
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+    environment:
+      # Model
+      MODEL_NAME:         "meta-llama/Llama-3.1-70B-Instruct"
+      MODEL_DTYPE:        "float16"
+      DEVICE_MAP:         "auto"
+
+      # TurboQuant
+      DEFAULT_BITS:       "3.5"
+      N_OUTLIERS:         "32"
+      CODEBOOK_PATH:      "/data/turbo_codebooks.pt"
+
+      # Limits
+      MAX_CONTEXT_LENGTH: "131072"
+      MAX_NEW_TOKENS:     "4096"
+
+      # Auth — set a token to require bearer auth
+      API_KEY:            "${API_KEY:-}"
+
+      # HuggingFace
+      HF_TOKEN:           "${HF_TOKEN}"
+      HF_HOME:            "/data/hf_cache"
+
+      # Server
+      PORT:               "8000"
+
+    ports:
+      - "8000:8000"
+
+    volumes:
+      - turboquant_data:/data          # codebooks + HF model cache
+      - turboquant_logs:/logs
+
+    healthcheck:
+      test:     ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+      interval: 15s
+      timeout:  5s
+      retries:  5
+      start_period: 180s               # model loading takes time
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "100m"
+        max-file: "5"
+
+  # ----------------------------------------------------------
+  # Prometheus
+  # ----------------------------------------------------------
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: turboquant-prometheus
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=30d"
+      - "--web.enable-lifecycle"
+    depends_on:
+      turboquant:
+        condition: service_healthy
+
+  # ----------------------------------------------------------
+  # Grafana
+  # ----------------------------------------------------------
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: turboquant-grafana
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: "${GRAFANA_PASSWORD:-admin}"
+      GF_USERS_ALLOW_SIGN_UP:     "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+
+volumes:
+  turboquant_data:
+  turboquant_logs:
+  prometheus_data:
+  grafana_data:

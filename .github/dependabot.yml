@@ -1,0 +1,36 @@
+version: 2
+
+updates:
+  # GitHub Actions versions
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "github-actions"
+    commit-message:
+      prefix: "chore(ci)"
+
+  # Python pip dependencies
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels:
+      - "dependencies"
+      - "python"
+    commit-message:
+      prefix: "chore(deps)"
+    # Only open PRs for direct dependencies
+    allow:
+      - dependency-type: "direct"
+    ignore:
+      # torch major versions — manual upgrade only
+      - dependency-name: "torch"
+        update-types: ["version-update:semver-major"]
+      # transformers major versions — may break Cache API
+      - dependency-name: "transformers"
+        update-types: ["version-update:semver-major"]

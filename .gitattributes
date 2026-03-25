@@ -1,0 +1,10 @@
+# Normalize line endings on checkout; let Git decide text vs binary
+* text=auto
+
+# Python sources: LF in the repo for consistent diffs across OSes
+*.py text eol=lf
+*.toml text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
