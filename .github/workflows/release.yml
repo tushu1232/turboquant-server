@@ -126,8 +126,10 @@ jobs:
         run: |
           VERSION="${{ steps.version.outputs.version }}"
           NAME="turboquant-server-v${VERSION}"
-          # Create clean archive (exclude __pycache__, .git, scratch files)
-          tar -czf "${NAME}.tar.gz" \
+          # Write tarball outside the tree being archived; writing *.tar.gz into `.`
+          # while tarring `.` makes GNU tar error: "file changed as we read it".
+          OUT="${RUNNER_TEMP}/${NAME}.tar.gz"
+          tar -czf "${OUT}" \
             --exclude='.git' \
             --exclude='__pycache__' \
             --exclude='*.pyc' \
@@ -135,6 +137,7 @@ jobs:
             --exclude='reports' \
             --transform "s|^\.|${NAME}|" \
             .
+          mv "${OUT}" "${NAME}.tar.gz"
           echo "name=${NAME}.tar.gz" >> "$GITHUB_OUTPUT"
           echo "Tarball: $(du -sh ${NAME}.tar.gz)"
 
