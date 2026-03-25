@@ -26,12 +26,17 @@ from pathlib import Path
 
 
 def run(cmd, capture=False):
+    """Run a command. Prefer argv list (no shell) to avoid quoting/newline bugs on Windows."""
+    use_shell = isinstance(cmd, str)
     result = subprocess.run(
-        cmd, shell=True, text=True,
+        cmd,
+        shell=use_shell,
+        text=True,
         capture_output=capture,
     )
     if result.returncode != 0:
-        print(f"❌ Command failed: {cmd}")
+        display = " ".join(cmd) if isinstance(cmd, list) else cmd
+        print(f"❌ Command failed: {display}")
         if result.stderr:
             print(result.stderr)
         sys.exit(1)
@@ -62,7 +67,7 @@ def check_on_main():
 
 
 def check_changelog(version):
-    changelog = Path("CHANGELOG.md").read_text()
+    changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
     # Look for ## [version] or ## [vVERSION]
     pattern = rf"## \[{re.escape(version)}\]"
     if not re.search(pattern, changelog):
@@ -87,7 +92,7 @@ def create_and_push_tag(version, dry_run):
         sys.exit(1)
 
     # Extract changelog section for tag message
-    changelog = Path("CHANGELOG.md").read_text()
+    changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
     pattern = rf"## \[{re.escape(version)}\].*?(?=\n## |\Z)"
     match = re.search(pattern, changelog, re.DOTALL)
     tag_msg = match.group(0).strip() if match else f"Release {tag}"
@@ -95,24 +100,41 @@ def create_and_push_tag(version, dry_run):
     if len(tag_msg) > 500:
         tag_msg = tag_msg[:497] + "..."
 
+    preview = tag_msg.replace("\n", " ")[:80]
+
     print(f"\n📦 Creating tag: {tag}")
-    print(f"   Message preview: {tag_msg[:100]}...")
+    print(f"   Message preview: {preview}...")
 
     if dry_run:
         print("\n🔍 DRY RUN — no tag created")
-        print(f"   Would run: git tag -a {tag} -m '...'")
+        print(f"   Would run: git tag -a {tag} -F <tmpfile>")
         print(f"   Would run: git push origin {tag}")
         print(f"\n   This would trigger: .github/workflows/release.yml")
         return
 
-    # Create annotated tag
-    msg_escaped = tag_msg.replace("'", "'\"'\"'")
-    run(f"git tag -a {tag} -m '{msg_escaped}'")
+    # Write message to a temp file; use git -F with argv list (no shell) so multiline
+    # UTF-8 text and Windows paths cannot break quoting (cmd.exe does not handle -m like bash).
+    import tempfile
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        suffix=".txt",
+        delete=False,
+        encoding="utf-8",
+        newline="\n",
+    ) as f:
+        f.write(tag_msg)
+        tmp_path = f.name
+
+    try:
+        run(["git", "tag", "-a", tag, "-F", tmp_path])
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)
+
     print(f"✅ Created tag {tag}")
 
     # Push tag
     print(f"🚀 Pushing tag to origin...")
-    run(f"git push origin {tag}")
+    run(["git", "push", "origin", tag])
     print(f"✅ Pushed {tag} → GitHub Actions release workflow triggered")
 
     # Print GitHub Actions URL
@@ -126,7 +148,20 @@ def create_and_push_tag(version, dry_run):
     print(f"🔗 Release: {remote}/releases/tag/{tag}")
 
 
+def _prefer_utf8_stdio() -> None:
+    """Avoid UnicodeEncodeError on Windows consoles still using cp1252."""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (OSError, ValueError, AttributeError):
+            pass
+
+
 def main():
+    _prefer_utf8_stdio()
     parser = argparse.ArgumentParser(description="Create and push a release tag")
     parser.add_argument("version", help="Version number, e.g. 1.3.0 or 1.3.0-rc.1")
     parser.add_argument("--dry-run", action="store_true",
@@ -140,9 +175,9 @@ def main():
         print("   Use semantic versioning: 1.2.0 or 1.2.0-rc.1")
         sys.exit(1)
 
-    print(f"\n{'═' * 50}")
-    print(f"  TurboQuant Release — v{version}")
-    print(f"{'═' * 50}\n")
+    print(f"\n{'=' * 50}")
+    print(f"  TurboQuant Release - v{version}")
+    print(f"{'=' * 50}\n")
 
     check_clean_tree()
     check_on_main()
