@@ -289,4 +289,4 @@ Notable security-adjacent fixes in past releases:
 ---
 
 *This policy was last updated: 2026-03-25*  
-*Maintained by Eviox Tech — security@eviox.tech*
+*Maintained by Eviox Tech — contact@eviox.tech*
