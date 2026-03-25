@@ -91,7 +91,7 @@ jobs:
             --junitxml=reports/gpu-tests.xml
 
       - name: Upload GPU test results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: gpu-test-results
