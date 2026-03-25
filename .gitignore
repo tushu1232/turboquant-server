@@ -46,3 +46,7 @@ Thumbs.db
 
 # Local tooling
 *.log
+
+# Proprietary / internal docs — not distributed via Git (keep local copies only)
+doc/*
+!doc/README.md
