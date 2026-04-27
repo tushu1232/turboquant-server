@@ -1,7 +1,7 @@
 # TurboQuant Inference Server — Python dependencies
 
 # Core inference
-torch>=2.3.0
+torch>=2.11.0
 transformers>=4.43.0
 accelerate>=0.31.0
 tokenizers>=0.19.0
